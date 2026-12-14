@@ -64,4 +64,4 @@ pytest -v
 2. In Coolify, create a **New Resource $\rightarrow$ Docker Compose** pointing to `docker-compose.yml`.
 3. Attach your domain with **HTTPS enabled** (mandatory for iOS Safari & Android Chrome `getUserMedia` camera access).
 4. Set environment variables from `.env.example` (generate `BETTER_AUTH_SECRET` via `openssl rand -hex 32`; optionally add `GEMINI_API_KEY` / `GROQ_API_KEY` / `R2_*`).
-5. Deploy! Route your public HTTPS domain to the `web` service (port `3000`), which proxies `/api/*` directly to `api:8000` on the same origin.
+5. Deploy! Route your public HTTPS domain to the `web` service (container port `3000`; host port overridable via `WEB_PORT` in `.env`), which proxies `/api/*` directly to `api:8000` on the internal Docker network. The `api` and `db` services have **no host port bindings**, so they can never collide with other containers on the Coolify host.

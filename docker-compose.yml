@@ -19,8 +19,11 @@ services:
       context: ./apps/api
       dockerfile: Dockerfile
     restart: unless-stopped
-    ports:
-      - "8000:8000"
+    # No host port binding: the `web` nginx (and Coolify's proxy) reach the API
+    # over the internal Docker network at http://api:8000. To expose the API on
+    # the host (e.g. ad-hoc local testing), uncomment the two lines below:
+    # ports:
+    #   - "8000:8000"
     environment:
       PYTHONUNBUFFERED: "1"
       DATABASE_URL: ${DATABASE_URL:-sqlite:////data/scans/zipgrade_local.db}
@@ -54,7 +57,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "${WEB_PORT:-3000}:3000"
     environment:
       NODE_ENV: production
       DATABASE_URL: ${PG_DATABASE_URL:-postgresql://zipgrade:zipgrade_dev_password@db:5432/zipgrade}
