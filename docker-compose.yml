@@ -8,6 +8,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-zipgrade}
     volumes:
       - pg_data:/var/lib/postgresql/data
+    networks:
+      - internal
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zipgrade} -d ${POSTGRES_DB:-zipgrade}"]
       interval: 10s
@@ -42,6 +44,9 @@ services:
     volumes:
       - scan_storage:/data/scans
       - ./apps/web:/app/web_dist:ro
+    networks:
+      - internal
+      - proxy
     depends_on:
       db:
         condition: service_healthy
@@ -70,6 +75,9 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    networks:
+      - internal
+      - proxy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/"]
       interval: 30s
@@ -79,3 +87,16 @@ services:
 volumes:
   pg_data:
   scan_storage:
+
+networks:
+  # App-internal network (db/api/web talk to each other here).
+  internal:
+    driver: bridge
+  # Proxy network so Coolify's Traefik/nginx can reach `web` (and `api` if a
+  # domain is ever attached to it). On Coolify the defaults below are correct.
+  # For plain local `docker compose up`, put this in your .env:
+  #   PROXY_NETWORK=zipgrade_proxy
+  #   PROXY_NETWORK_EXTERNAL=false
+  proxy:
+    name: ${PROXY_NETWORK:-coolify}
+    external: ${PROXY_NETWORK_EXTERNAL:-true}
