@@ -47,6 +47,8 @@ services:
     networks:
       - internal
       - proxy
+    labels:
+      - traefik.docker.network=${PROXY_NETWORK:-coolify}
     depends_on:
       db:
         condition: service_healthy
@@ -72,6 +74,10 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       NEXT_PUBLIC_API_URL: ${API_PUBLIC_URL:-http://localhost:8000}
       INTERNAL_API_URL: http://api:8000
+    labels:
+      # Force Traefik (Coolify proxy) to reach this container via the proxy
+      # network - it must not pick the stack-internal network IP.
+      - traefik.docker.network=${PROXY_NETWORK:-coolify}
     depends_on:
       api:
         condition: service_healthy
@@ -79,7 +85,7 @@ services:
       - internal
       - proxy
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000/"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
       interval: 30s
       timeout: 5s
       retries: 3
