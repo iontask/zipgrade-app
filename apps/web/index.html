@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="theme-color" content="#2563eb" />
+  <title>OptiGrade OMR — Self-Hosted ZipGrade Alternative</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-dot"></span> OptiGrade OMR</div>
+      <button class="nav-btn active" data-tab="scan">📷 Scan &amp; Test</button>
+      <button class="nav-btn" data-tab="quizzes">🔑 Quizzes &amp; Keys</button>
+      <button class="nav-btn" data-tab="review">📝 Paper Review</button>
+      <button class="nav-btn" data-tab="rosters">👥 Rosters &amp; PDFs</button>
+      <button class="nav-btn" data-tab="wizard">🧩 Sheet Wizard</button>
+      <button class="nav-btn" data-tab="analytics">📊 Item Analysis</button>
+      <button class="nav-btn" data-tab="portal">🎓 Student Portal</button>
+
+      <div class="sync-pill">
+        <div>Network: <strong id="net-status">Online</strong></div>
+        <div>Offline Queue: <strong id="queue-count">0</strong></div>
+        <button class="btn secondary sm" style="width:100%;margin-top:8px" onclick="flushOfflineQueue()">Sync Now</button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <div class="topbar">
+        <div>
+          <h2 style="margin:0;font-size:1.25rem">Active Quiz: <span id="active-quiz-title">Loading...</span></h2>
+          <small style="color:var(--muted)" id="active-quiz-meta"></small>
+        </div>
+        <div class="row">
+          <select id="global-quiz-select" style="width:280px" onchange="selectQuiz(this.value)"></select>
+          <button class="btn secondary sm" onclick="refreshAll()">↻ Refresh</button>
+        </div>
+      </div>
+
+      <!-- TAB 1: SCANNER & SIMULATOR -->
+      <section id="tab-scan" class="tab-panel active">
+        <div class="grid-2">
+          <div class="card">
+            <h3 style="margin-top:0">Live Camera OMR Viewfinder</h3>
+            <div class="row" style="margin-bottom:10px">
+              <div style="flex:1">
+                <label>Sensitivity</label>
+                <select id="scan-sensitivity">
+                  <option value="balanced" selected>Balanced (Recommended)</option>
+                  <option value="strict">Strict (Suppress Faint Marks)</option>
+                  <option value="lenient">Lenient (Light Pencil)</option>
+                </select>
+              </div>
+              <div style="flex:1">
+                <label>Scan Mode</label>
+                <select id="scan-mode">
+                  <option value="student">Grade Student Sheet</option>
+                  <option value="key_A">Scan as Key (Version A)</option>
+                  <option value="key_B">Scan as Key (Version B)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="viewfinder-wrap">
+              <video id="camera-video" autoplay playsinline muted></video>
+              <div class="corner-box corner-tl" id="vf-tl"></div>
+              <div class="corner-box corner-tr" id="vf-tr"></div>
+              <div class="corner-box corner-br" id="vf-br"></div>
+              <div class="corner-box corner-bl" id="vf-bl"></div>
+              <div class="vf-hud" id="vf-hud">Camera off — tap Start Camera or Upload/Simulate</div>
+            </div>
+
+            <div class="row" style="margin-top:12px">
+              <button class="btn" id="btn-cam-toggle" onclick="toggleCamera()">Start Camera</button>
+              <button class="btn success" id="btn-snap" onclick="captureAndGradeFrame()" disabled>Snap &amp; Grade</button>
+              <label class="btn secondary" style="margin:0;cursor:pointer">
+                Upload Photo / PDF <input type="file" accept="image/*,application/pdf" hidden onchange="handleFileUpload(event)" />
+              </label>
+            </div>
+            <canvas id="capture-canvas" hidden></canvas>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0">Instant Sheet Simulator &amp; Result Overlay</h3>
+            <p style="font-size:0.84rem;color:var(--muted);margin-top:0">
+              Test the OpenCV OMR pipeline right away without a printer—generates a realistic PDF-rasterized sheet with optional real-world distortions and grades it via <code>/api/v1/scan</code>.
+            </p>
+            <div class="grid-2" style="gap:10px">
+              <div>
+                <label>Student OMR / Appogée ID</label>
+                <input id="sim-omr-id" value="24003504" />
+              </div>
+              <div>
+                <label>Key Version</label>
+                <select id="sim-version">
+                  <option value="A">Version A</option>
+                  <option value="B">Version B</option>
+                  <option value="C">Version C</option>
+                  <option value="D">Version D</option>
+                  <option value="E">Version E</option>
+                </select>
+              </div>
+            </div>
+            <div class="row" style="margin-top:10px;font-size:0.84rem">
+              <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="sim-2up" style="width:auto" /> Full 2-Up Exam Page</label>
+              <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="sim-warp" checked style="width:auto" /> Skew / Perspective</label>
+              <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="sim-scale" style="width:auto" /> 90% Fit-to-Page</label>
+              <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="sim-shadow" style="width:auto" /> Desk Shadow</label>
+              <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="sim-erase" style="width:auto" /> Erasure Smudges</label>
+              <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="sim-staple" style="width:auto" /> Staple Occlude Corner</label>
+            </div>
+            <div class="row" style="margin-top:12px">
+              <button class="btn" onclick="runSimulatedScan()">⚡ Simulate &amp; Grade Sheet</button>
+              <button class="btn secondary" onclick="seedCohortScans()">📊 Simulate 15-Student Class Cohort</button>
+            </div>
+
+            <div id="last-scan-result" style="margin-top:16px"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: QUIZZES & KEYS -->
+      <section id="tab-quizzes" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <h3 style="margin-top:0">Create New Quiz</h3>
+            <div style="display:grid;gap:10px">
+              <div><label>Quiz Title</label><input id="new-quiz-title" placeholder="e.g. Midterm Exam - Biology" /></div>
+              <div><label>Answer Sheet Template</label><select id="new-quiz-template"></select></div>
+              <div class="row">
+                <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="new-quiz-multiver" style="width:auto" /> Multi-Version (A–E)</label>
+                <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="new-quiz-portal" checked style="width:auto" /> Enable Student Portal</label>
+              </div>
+              <button class="btn" onclick="createQuiz()">Create Quiz</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0">Answer Key Editor</h3>
+            <div class="row" style="margin-bottom:10px">
+              <select id="key-version-select" style="width:160px" onchange="renderKeyEditor()">
+                <option value="A">Primary Key (A)</option>
+                <option value="B">Version B</option>
+                <option value="C">Version C</option>
+                <option value="D">Version D</option>
+                <option value="E">Version E</option>
+              </select>
+              <button class="btn success sm" onclick="saveCurrentKey()">Save Answer Key</button>
+              <label class="btn secondary sm" style="margin:0;cursor:pointer">
+                Import ZipGrade Keys CSV <input type="file" accept=".csv,text/csv" hidden onchange="handleKeysCsvUpload(event)" />
+              </label>
+            </div>
+            <div id="key-editor-body" style="max-height:420px;overflow-y:auto"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: PAPER REVIEW -->
+      <section id="tab-review" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <div class="row" style="justify-content:space-between;margin-bottom:10px">
+              <h3 style="margin:0">Graded Papers (<span id="review-count">0</span>)</h3>
+              <label style="display:flex;align-items:center;gap:6px;margin:0">
+                <input type="checkbox" id="filter-needs-review" onchange="renderScanList()" style="width:auto" /> Needs Review Only
+              </label>
+            </div>
+            <div style="max-height:520px;overflow-y:auto">
+              <table>
+                <thead><tr><th>Student</th><th>Ver</th><th>Score</th><th>Status</th><th></th></tr></thead>
+                <tbody id="scan-list-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card" id="paper-detail-card">
+            <h3 style="margin-top:0">Paper Inspector &amp; Manual Override</h3>
+            <p style="color:var(--muted)">Select a scanned paper on the left to inspect its rectified WebP overlay and override any question bubble.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: ROSTERS & PDFs -->
+      <section id="tab-rosters" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <h3 style="margin-top:0">Classes &amp; Pre-Filled Roster PDFs</h3>
+            <div class="row" style="margin-bottom:10px">
+              <input id="new-class-name" placeholder="New Class Name (e.g. Chem 101)" style="flex:1" />
+              <button class="btn" onclick="createClass()">Add Class</button>
+            </div>
+            <label>Select Class</label>
+            <select id="roster-class-select" onchange="loadStudents()"></select>
+
+            <div class="row" style="margin-top:12px">
+              <select id="pdf-paper-size" style="width:140px">
+                <option value="LETTER">US Letter</option>
+                <option value="A4">A4</option>
+              </select>
+              <button class="btn" onclick="downloadPdf(false)">Download Blank Sheet PDF</button>
+              <button class="btn success" onclick="downloadPdf(true)">Download Pre-Bubbled Class Packet</button>
+            </div>
+
+            <h4 style="margin:18px 0 8px">Bulk Import Students (CSV)</h4>
+            <textarea id="csv-import-text" rows="5" placeholder="First,Last,OMR_ID,SIS_ID,Email&#10;Elena,Vance,042194,SIS-1006,elena@school.edu"></textarea>
+            <button class="btn secondary" style="margin-top:8px" onclick="importRosterCsv()">Import CSV</button>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0">Enrolled Students</h3>
+            <table>
+              <thead><tr><th>Name</th><th>OMR ID</th><th>SIS ID</th></tr></thead>
+              <tbody id="students-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: CUSTOM SHEET WIZARD -->
+      <section id="tab-wizard" class="tab-panel">
+        <div class="card">
+          <h3 style="margin-top:0">Custom Answer Sheet Wizard</h3>
+          <div class="grid-4">
+            <div><label>Template Name</label><input id="wiz-name" value="Custom STEM Quiz 25" /></div>
+            <div><label>Paper Size</label><select id="wiz-paper"><option value="LETTER">US Letter</option><option value="A4">A4</option></select></div>
+            <div><label>Multi-Up</label><select id="wiz-multiup"><option value="1">1-Up (Full Page)</option><option value="2">2-Up (Half Page)</option><option value="4">4-Up (Quarter Slip)</option></select></div>
+            <div><label>Student ID Digits</label><input type="number" id="wiz-id-digits" min="0" max="10" value="6" /></div>
+          </div>
+
+          <h4 style="margin:16px 0 8px">Sections</h4>
+          <div id="wiz-sections" style="display:grid;gap:10px"></div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn secondary sm" onclick="addWizardSection('MULTIPLE_CHOICE')">+ Multiple Choice</button>
+            <button class="btn secondary sm" onclick="addWizardSection('COMBINATION')">+ Matching / Multi-Select</button>
+            <button class="btn secondary sm" onclick="addWizardSection('NUMERIC_GRID')">+ Numeric Grid</button>
+            <button class="btn secondary sm" onclick="addWizardSection('RUBRIC')">+ Rubric Row</button>
+            <button class="btn secondary sm" onclick="addWizardSection('OCR_SCORE_BOX')">+ Handwritten OCR Box</button>
+          </div>
+          <div class="row" style="margin-top:16px">
+            <button class="btn success" onclick="publishCustomTemplate()">Publish &amp; Download Custom PDF</button>
+          </div>
+          <div id="wiz-result" style="margin-top:12px"></div>
+        </div>
+      </section>
+
+      <!-- TAB 6: ITEM ANALYSIS & EXPORTS -->
+      <section id="tab-analytics" class="tab-panel">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:14px">
+            <h3 style="margin:0">Psychometric Summary &amp; Exports</h3>
+            <div class="row">
+              <button class="btn secondary sm" onclick="exportQuiz('csv_grades')">CSV Grades</button>
+              <button class="btn secondary sm" onclick="exportQuiz('csv_canvas')">Canvas CSV</button>
+              <button class="btn secondary sm" onclick="exportQuiz('csv_google_classroom')">Google Classroom CSV</button>
+              <button class="btn sm" onclick="exportQuiz('pdf_student_strips_4up')">4-Up Student Report Strips PDF</button>
+            </div>
+          </div>
+          <div class="grid-4" id="analytics-kpis"></div>
+          <div id="analytics-histogram" style="margin-top:16px"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3 style="margin-top:0">Item Analysis &amp; Distractor Diagnostics</h3>
+            <div style="overflow-x:auto">
+              <table>
+                <thead><tr><th>Q#</th><th>Key</th><th>Facility p</th><th>Disc D27</th><th>r_pbis</th><th>Distractors</th><th>Flags</th></tr></thead>
+                <tbody id="analytics-items-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0">Standards / Tags Mastery Rollup</h3>
+            <table>
+              <thead><tr><th>Tag</th><th>Items</th><th>Mastery %</th></tr></thead>
+              <tbody id="analytics-tags-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 7: STUDENT PORTAL -->
+      <section id="tab-portal" class="tab-panel">
+        <div class="card" style="max-width:620px">
+          <h3 style="margin-top:0">Remote Student Online Portal</h3>
+          <p style="font-size:0.86rem;color:var(--muted)">Students can enter a Quiz Access Code (e.g. <code>PHYS301</code> on the demo quiz) and their OMR Student ID to submit answers digitally when away from class.</p>
+          <div class="grid-2">
+            <div><label>Access Code</label><input id="portal-code" value="PHYS301" /></div>
+            <div><label>Student OMR ID</label><input id="portal-omr-id" value="042190" /></div>
+          </div>
+          <div style="margin-top:12px">
+            <label>Answers JSON (e.g. {"1":["B"],"2":["D"]})</label>
+            <textarea id="portal-answers" rows="4">{"1":["D"],"2":["A"],"3":["C"],"4":["E"],"5":["B"]}</textarea>
+          </div>
+          <button class="btn" style="margin-top:12px" onclick="submitPortal()">Submit Online Assessment</button>
+          <div id="portal-result" style="margin-top:12px"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

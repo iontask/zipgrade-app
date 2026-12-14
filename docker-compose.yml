@@ -1,0 +1,78 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zipgrade}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zipgrade_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-zipgrade}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zipgrade} -d ${POSTGRES_DB:-zipgrade}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      PYTHONUNBUFFERED: "1"
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////data/scans/zipgrade_local.db}
+      PG_DATABASE_URL: ${PG_DATABASE_URL:-postgresql://zipgrade:zipgrade_dev_password@db:5432/zipgrade}
+      JWT_SHARED_SECRET: ${BETTER_AUTH_SECRET:-change-me-to-32-byte-random-hex}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      LOCAL_STORAGE_PATH: /data/scans
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      ENABLE_LOCAL_PADDLEOCR: ${ENABLE_LOCAL_PADDLEOCR:-false}
+      WEB_STATIC_DIR: /app/web_dist
+    volumes:
+      - scan_storage:/data/scans
+      - ./apps/web:/app/web_dist:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${PG_DATABASE_URL:-postgresql://zipgrade:zipgrade_dev_password@db:5432/zipgrade}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-change-me-to-32-byte-random-hex}
+      BETTER_AUTH_URL: ${APP_PUBLIC_URL:-http://localhost:3000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      NEXT_PUBLIC_API_URL: ${API_PUBLIC_URL:-http://localhost:8000}
+      INTERNAL_API_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  pg_data:
+  scan_storage:
