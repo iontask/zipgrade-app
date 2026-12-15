@@ -1,0 +1,20 @@
+name: Deploy to Coolify
+
+# Auto-deploy: every push to main triggers a Coolify deployment.
+# Requires repository secret: COOLIFY_API_TOKEN (Coolify API token with
+# "read" + "deploy" abilities; API access must be enabled in Coolify).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Coolify deployment
+        run: |
+          curl -sS -X POST \
+            -H "Authorization: Bearer ${{ secrets.COOLIFY_API_TOKEN }}" \
+            -H "Content-Type: application/json" \
+            "https://panel.ine.ma/api/v1/deploy?uuid=ahm7fczct7fm4puzpxgczitz&force=false"
