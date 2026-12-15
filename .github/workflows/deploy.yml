@@ -14,7 +14,7 @@ jobs:
     steps:
       - name: Trigger Coolify deployment
         run: |
-          curl -sS -X POST \
+          curl -sS --fail-with-body -X POST \
             -H "Authorization: Bearer ${{ secrets.COOLIFY_API_TOKEN }}" \
             -H "Content-Type: application/json" \
             "https://panel.ine.ma/api/v1/deploy?uuid=ahm7fczct7fm4puzpxgczitz&force=false"
