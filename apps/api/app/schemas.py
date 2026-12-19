@@ -198,6 +198,22 @@ class RosterCsvImportRequest(BaseModel):
     has_header: bool = True
 
 
+class EstablishmentNoteUpdate(BaseModel):
+    row_id: str
+    note: Optional[str] = None
+
+
+class EstablishmentNotesRequest(BaseModel):
+    notes: list[EstablishmentNoteUpdate]
+
+
+class EstablishmentRajoutRequest(BaseModel):
+    apogee: str
+    last_name: str = ""
+    first_name: str = ""
+    note: Optional[str] = None
+
+
 class AlternateAnswer(BaseModel):
     choices: list[str]
     points: float

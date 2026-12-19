@@ -18,6 +18,7 @@
       <button class="nav-btn" data-tab="rosters">👥 Rosters &amp; PDFs</button>
       <button class="nav-btn" data-tab="wizard">🧩 Sheet Wizard</button>
       <button class="nav-btn" data-tab="analytics">📊 Item Analysis</button>
+      <button class="nav-btn" data-tab="pv">🏛 PV Apogée</button>
       <button class="nav-btn" data-tab="portal">🎓 Student Portal</button>
 
       <div class="sync-pill">
@@ -281,7 +282,80 @@
         </div>
       </section>
 
-      <!-- TAB 7: STUDENT PORTAL -->
+      <!-- TAB 7: ESTABLISHMENT PV (APOGÉE) -->
+      <section id="tab-pv" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <h3 style="margin-top:0">Import PV Apogée (.xls) + Fiche Rajouts (.xlsx)</h3>
+            <div style="display:grid;gap:10px">
+              <div><label>Quiz source des notes (scans)</label><select id="pv-quiz-select" style="width:100%"></select></div>
+              <div class="grid-2" style="gap:10px">
+                <div><label>Barème (note max)</label><input type="number" id="pv-bareme" value="20" step="0.5" /></div>
+                <div><label>Module (fiche Rajouts)</label><input id="pv-module" placeholder="Ex: JLCM5705CF" /></div>
+              </div>
+              <div><label>Professeur</label><input id="pv-prof" placeholder="Nom du professeur" /></div>
+              <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="pv-fill-valfin" checked style="width:auto" /> Remplir aussi la colonne « Note finale » (APO_COL_VAL_FIN)</label>
+              <div class="grid-2" style="gap:10px">
+                <div><label>PV Apogée (.xls)</label><input type="file" id="pv-file" accept=".xls" /></div>
+                <div><label>Fiche Rajouts (.xlsx, optionnel)</label><input type="file" id="pv-rajout-file" accept=".xlsx" /></div>
+              </div>
+              <button class="btn" onclick="importEstablishment()">📥 Importer &amp; Matcher</button>
+              <div id="pv-import-status" style="font-size:0.85rem;color:var(--muted)"></div>
+            </div>
+          </div>
+          <div class="card">
+            <h3 style="margin-top:0">Informations détectées</h3>
+            <div id="pv-meta" style="font-size:0.88rem;color:var(--muted);line-height:1.6">Importez un fichier pour détecter automatiquement l'épreuve, la filière, l'année, la session et les étudiants.</div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="row" style="justify-content:space-between;margin-bottom:10px;flex-wrap:wrap">
+            <h3 style="margin:0">Notes (<span id="pv-count">0</span> étudiants)</h3>
+            <div class="row">
+              <button class="btn secondary sm" onclick="savePvNotes()">💾 Enregistrer les notes</button>
+              <button class="btn secondary sm" onclick="rematchEstablishment()">🔄 Re-matcher les scans</button>
+              <button class="btn success sm" onclick="downloadPv()">⬇️ PV (.xls)</button>
+              <button class="btn sm" onclick="downloadRajout()">⬇️ Rajouts (.xlsx)</button>
+            </div>
+          </div>
+          <div id="pv-summary" style="font-size:0.85rem;color:var(--muted);margin-bottom:10px"></div>
+          <div class="grid-2">
+            <div>
+              <h4 style="margin:0 0 6px">✅ Matchés (notes auto des scans)</h4>
+              <div style="max-height:360px;overflow-y:auto">
+                <table>
+                  <thead><tr><th>Apogée</th><th>Nom</th><th>Prénom</th><th>Note</th></tr></thead>
+                  <tbody id="pv-matched-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div>
+              <h4 style="margin:0 0 6px">⚠️ Non trouvées (saisie manuelle)</h4>
+              <div style="max-height:360px;overflow-y:auto">
+                <table>
+                  <thead><tr><th>Apogée</th><th>Nom</th><th>Prénom</th><th>Note</th></tr></thead>
+                  <tbody id="pv-unmatched-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <h4 style="margin:16px 0 6px">➕ Volet Rajout (étudiants hors PV → fiche Rajouts)</h4>
+          <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+            <div><label>Apogée</label><input id="rajout-apogee" style="width:130px" /></div>
+            <div><label>Nom</label><input id="rajout-nom" /></div>
+            <div><label>Prénom</label><input id="rajout-prenom" /></div>
+            <div><label>Note</label><input id="rajout-note" style="width:90px" /></div>
+            <button class="btn" onclick="addRajoutRow()">Ajouter</button>
+          </div>
+          <table style="margin-top:8px">
+            <thead><tr><th>Apogée</th><th>Nom</th><th>Prénom</th><th>Note</th><th></th></tr></thead>
+            <tbody id="pv-rajout-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 8: STUDENT PORTAL -->
       <section id="tab-portal" class="tab-panel">
         <div class="card" style="max-width:620px">
           <h3 style="margin-top:0">Remote Student Online Portal</h3>

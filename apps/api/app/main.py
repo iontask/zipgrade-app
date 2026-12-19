@@ -10,6 +10,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from .establishment import (
+    build_pv_xls,
+    build_rajout_xlsx,
+    detect_file_kind,
+    match_rows_to_scans,
+    parse_apogee_pv,
+    parse_rajout_template,
+)
 from .grading import compute_quiz_analytics, export_quiz_csv, grade_scan_responses
 from .ocr_router import route_cropped_ocr
 from .omr_engine import process_omr_scan, render_annotated_webp
@@ -23,6 +31,8 @@ from .schemas import (
     AnswerKeyUpsertRequest,
     ClassCreateRequest,
     CustomSheetWizardRequest,
+    EstablishmentNotesRequest,
+    EstablishmentRajoutRequest,
     ManualOverrideRequest,
     PortalSubmissionRequest,
     QuizCreateRequest,
@@ -372,6 +382,183 @@ def export_quiz_data(
         content=csv_text,
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="export_{quiz_id}_{format}.csv"'},
+    )
+
+
+# --- Establishment (Apogée) PV Import / Export ---
+
+
+def _establishment_full(import_id: str) -> dict:
+    rec = store.get_establishment_import(import_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="Import not found")
+    rec["rows"] = store.list_establishment_rows(import_id)
+    return rec
+
+
+@app.get("/api/v1/establishment/imports")
+def list_establishment_imports():
+    return store.list_establishment_imports()
+
+
+@app.post("/api/v1/establishment/import")
+async def import_establishment_file(
+    file: UploadFile = File(...),
+    rajout_file: Optional[UploadFile] = File(None),
+    quiz_id: Optional[str] = Form(None),
+    bareme: float = Form(20.0),
+    fill_note_finale: bool = Form(True),
+    module_name: str = Form(""),
+    professeur: str = Form(""),
+):
+    """Import an Apogée PV export (.xls) + optional Rajouts template (.xlsx)."""
+    data = await file.read()
+    kind = detect_file_kind(data, file.filename or "")
+    if kind != "apogee_pv":
+        raise HTTPException(status_code=400, detail="File is not an Apogée export (.xls, sheet imp_exp)")
+    parsed = parse_apogee_pv(data)
+
+    rajout_blob = None
+    rajout_meta: dict = {}
+    if rajout_file is not None:
+        rajout_data = await rajout_file.read()
+        rajout_meta = parse_rajout_template(rajout_data)["metadata"]
+        rajout_blob = rajout_data
+
+    metadata = {
+        "pv": parsed["metadata"],
+        "rajout": rajout_meta,
+        "pv_note_col": parsed["note_col"],
+        "pv_bareme_col": parsed["bareme_col"],
+        "pv_valfin_col": parsed["valfin_col"],
+    }
+    rec = store.create_establishment_import(
+        kind="apogee_pv",
+        quiz_id=quiz_id,
+        file_name=file.filename or "pv.xls",
+        pv_blob=data,
+        metadata=metadata,
+        bareme=bareme,
+        fill_note_finale=fill_note_finale,
+        module_name=module_name,
+        professeur=professeur,
+        rajout_blob=rajout_blob,
+    )
+    rows = [
+        {
+            "row_index": s["row_index"],
+            "apogee": s["apogee"],
+            "last_name": s["last_name"],
+            "first_name": s["first_name"],
+            "birth_date": s["birth_date"],
+            "source": "pv",
+        }
+        for s in parsed["students"]
+    ]
+    if quiz_id:
+        match_rows_to_scans(rows, store.list_students(), store.list_scans_for_quiz(quiz_id), bareme)
+    store.replace_establishment_rows(rec["id"], rows)
+    return _establishment_full(rec["id"])
+
+
+@app.get("/api/v1/establishment/{import_id}")
+def get_establishment_import(import_id: str):
+    return _establishment_full(import_id)
+
+
+@app.put("/api/v1/establishment/{import_id}/notes")
+def save_establishment_notes(import_id: str, req: EstablishmentNotesRequest):
+    if store.get_establishment_import(import_id) is None:
+        raise HTTPException(status_code=404, detail="Import not found")
+    store.update_establishment_notes([n.model_dump() for n in req.notes])
+    return _establishment_full(import_id)
+
+
+@app.post("/api/v1/establishment/{import_id}/rajout")
+def add_establishment_rajout(import_id: str, req: EstablishmentRajoutRequest):
+    if store.get_establishment_import(import_id) is None:
+        raise HTTPException(status_code=404, detail="Import not found")
+    store.add_establishment_row(
+        import_id,
+        apogee=req.apogee.strip(),
+        last_name=req.last_name.strip(),
+        first_name=req.first_name.strip(),
+        note=req.note,
+    )
+    return _establishment_full(import_id)
+
+
+@app.delete("/api/v1/establishment/rows/{row_id}")
+def delete_establishment_row(row_id: str):
+    if not store.delete_establishment_row(row_id):
+        raise HTTPException(status_code=404, detail="Row not found")
+    return {"deleted": True, "row_id": row_id}
+
+
+@app.post("/api/v1/establishment/{import_id}/rematch")
+def rematch_establishment(import_id: str):
+    rec = store.get_establishment_import(import_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="Import not found")
+    if rec["quiz_id"]:
+        rows = store.list_establishment_rows(import_id)
+        match_rows_to_scans(
+            rows,
+            store.list_students(),
+            store.list_scans_for_quiz(rec["quiz_id"]),
+            rec["bareme"],
+        )
+        store.replace_establishment_rows(import_id, rows)
+    return _establishment_full(import_id)
+
+
+@app.get("/api/v1/establishment/{import_id}/export/pv")
+def export_establishment_pv(import_id: str):
+    rec = store.get_establishment_import(import_id)
+    blobs = store.get_establishment_blobs(import_id)
+    if rec is None or blobs is None or not blobs["pv_blob"]:
+        raise HTTPException(status_code=404, detail="Import not found")
+    meta = blobs["metadata"]
+    out = build_pv_xls(
+        blobs["pv_blob"],
+        store.list_establishment_rows(import_id),
+        note_col=meta["pv_note_col"],
+        bareme_col=meta.get("pv_bareme_col"),
+        valfin_col=meta.get("pv_valfin_col"),
+        bareme=rec["bareme"],
+        fill_valfin=rec["fill_note_finale"],
+    )
+    return Response(
+        content=out,
+        media_type="application/vnd.ms-excel",
+        headers={"Content-Disposition": f'attachment; filename="{blobs["file_name"]}"'},
+    )
+
+
+@app.get("/api/v1/establishment/{import_id}/export/rajout")
+def export_establishment_rajout(import_id: str):
+    rec = store.get_establishment_import(import_id)
+    blobs = store.get_establishment_blobs(import_id)
+    if rec is None or blobs is None:
+        raise HTTPException(status_code=404, detail="Import not found")
+    pv_meta = (blobs["metadata"] or {}).get("pv", {})
+    session = str(pv_meta.get("session", ""))
+    fallback = {
+        "session_label": "Session Rattrapage" if session == "2" else "Session Normale",
+        "semestre": "",
+        "au": "",
+    }
+    out = build_rajout_xlsx(
+        blobs.get("rajout_blob"),
+        module=blobs["module_name"] or "",
+        professeur=blobs["professeur"] or "",
+        rows=store.list_establishment_rows(import_id),
+        fallback_meta=fallback,
+    )
+    return Response(
+        content=out,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Rajouts_notes.xlsx"'},
     )
 
 

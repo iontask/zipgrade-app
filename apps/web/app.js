@@ -93,6 +93,7 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.classList.add("active");
     document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
     if (btn.dataset.tab === "analytics") loadAnalytics();
+    if (btn.dataset.tab === "pv") refreshAll().then(() => renderEstablishment());
   });
 });
 
@@ -121,6 +122,12 @@ async function refreshAll() {
 
   const cSel = document.getElementById("roster-class-select");
   cSel.innerHTML = `<option value="">All Students</option>` + classes.map((c) => `<option value="${c.id}">${c.name}</option>`).join("");
+
+  const pvSel = document.getElementById("pv-quiz-select");
+  if (pvSel) {
+    pvSel.innerHTML = `<option value="">— Sans quiz (saisie 100% manuelle) —</option>` +
+      quizzes.map((q) => `<option value="${q.id}" ${state.activeQuizId === q.id ? "selected" : ""}>${q.title}</option>`).join("");
+  }
 
   if (!state.activeQuizId && quizzes.length > 0) {
     const pbi = quizzes.find((q) => q.id === "quiz-fsjes-powerbi-40");
@@ -721,3 +728,138 @@ async function submitPortal() {
 }
 
 refreshAll();
+
+// --- Establishment (Apogée) PV Import / Rajout ---
+state.establishment = null;
+
+function pvStatus(msg, isError) {
+  const el = document.getElementById("pv-import-status");
+  el.innerHTML = `<span style="color:${isError ? "var(--red, #ef4444)" : "inherit"}">${msg}</span>`;
+}
+
+async function importEstablishment() {
+  const fileInput = document.getElementById("pv-file");
+  if (!fileInput.files.length) { pvStatus("Sélectionnez d'abord le PV Apogée (.xls).", true); return; }
+  const fd = new FormData();
+  fd.append("file", fileInput.files[0]);
+  const rajoutFile = document.getElementById("pv-rajout-file").files[0];
+  if (rajoutFile) fd.append("rajout_file", rajoutFile);
+  const quizId = document.getElementById("pv-quiz-select").value;
+  if (quizId) fd.append("quiz_id", quizId);
+  fd.append("bareme", document.getElementById("pv-bareme").value || 20);
+  fd.append("fill_note_finale", document.getElementById("pv-fill-valfin").checked);
+  fd.append("module_name", document.getElementById("pv-module").value);
+  fd.append("professeur", document.getElementById("pv-prof").value);
+  pvStatus("Import en cours…");
+  const resp = await fetch(`${API}/establishment/import`, { method: "POST", body: fd });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ detail: "Import failed" }));
+    pvStatus(`Erreur: ${err.detail}`, true);
+    return;
+  }
+  state.establishment = await resp.json();
+  pvStatus(`✅ Importé : ${state.establishment.rows.length} étudiants détectés.`);
+  renderEstablishment();
+}
+
+function renderEstablishment() {
+  const d = state.establishment;
+  if (!d) return;
+  const pvMeta = (d.metadata || {}).pv || {};
+  const quizTitle = (state.quizzes.find((q) => q.id === d.quiz_id) || {}).title || "—";
+  document.getElementById("pv-meta").innerHTML = `
+    <div><strong>${d.file_name}</strong></div>
+    ${pvMeta.code ? `<div>Code épreuve : <strong>${pvMeta.code}</strong></div>` : ""}
+    ${pvMeta.diplome ? `<div>Filière : ${pvMeta.diplome}</div>` : ""}
+    ${pvMeta.titre ? `<div>${pvMeta.titre}</div>` : ""}
+    <div>Année ${pvMeta.annee || "?"} · Session ${pvMeta.session || "?"} (${d.quiz_id ? `quiz: ${quizTitle}` : "sans quiz"}) · Barème ${d.bareme}</div>
+    ${pvMeta.export ? `<div>${pvMeta.export}</div>` : ""}
+    <div>${pvMeta.n_students} étudiants dans le PV · ${d.has_rajout_template ? "fiche Rajouts liée ✅" : "fiche Rajouts générée automatiquement"}</div>`;
+
+  const matched = d.rows.filter((r) => r.source === "pv" && r.matched_student_id && r.note);
+  const unmatched = d.rows.filter((r) => r.source === "pv" && (!r.matched_student_id || !r.note));
+  const rajouts = d.rows.filter((r) => r.source === "rajout");
+  document.getElementById("pv-count").textContent = d.rows.length;
+  document.getElementById("pv-summary").textContent =
+    `${matched.length} matchés automatiquement · ${unmatched.length} non trouvées · ${rajouts.length} rajout(s)`;
+
+  const noteCell = (r) =>
+    `<input class="pv-note" data-row-id="${r.id}" value="${(r.note || "").replace(/"/g, "&quot;")}" style="width:90px" />`;
+  document.getElementById("pv-matched-tbody").innerHTML = matched
+    .map((r) => `<tr><td>${r.apogee}</td><td>${r.last_name}</td><td>${r.first_name}</td><td>${noteCell(r)}</td></tr>`)
+    .join("");
+  document.getElementById("pv-unmatched-tbody").innerHTML = unmatched
+    .map((r) => `<tr><td>${r.apogee}</td><td>${r.last_name}</td><td>${r.first_name}</td><td>${noteCell(r)}</td></tr>`)
+    .join("");
+  document.getElementById("pv-rajout-tbody").innerHTML = rajouts
+    .map(
+      (r) =>
+        `<tr><td>${r.apogee}</td><td>${r.last_name}</td><td>${r.first_name}</td><td>${noteCell(r)}</td>` +
+        `<td><button class="btn secondary sm" onclick="deleteRajoutRow('${r.id}')">✕</button></td></tr>`
+    )
+    .join("");
+}
+
+async function savePvNotes() {
+  const d = state.establishment;
+  if (!d) return;
+  const notes = Array.from(document.querySelectorAll(".pv-note"))
+    .map((el) => ({ row_id: el.dataset.rowId, note: el.value.trim() || null }))
+    .filter((n) => n.note !== null);
+  const resp = await fetch(`${API}/establishment/${d.id}/notes`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ notes }),
+  });
+  if (!resp.ok) return alert("Erreur lors de l'enregistrement.");
+  state.establishment = await resp.json();
+  renderEstablishment();
+  pvStatus("💾 Notes enregistrées.");
+}
+
+async function rematchEstablishment() {
+  const d = state.establishment;
+  if (!d) return;
+  const resp = await fetch(`${API}/establishment/${d.id}/rematch`, { method: "POST" });
+  if (!resp.ok) return alert("Erreur lors du re-matching.");
+  state.establishment = await resp.json();
+  renderEstablishment();
+  pvStatus("🔄 Matching relancé — les notes des scans sont reprises (les notes saisies manuellement sont conservées).");
+}
+
+async function addRajoutRow() {
+  const d = state.establishment;
+  if (!d) return alert("Importez d'abord un PV.");
+  const apogee = document.getElementById("rajout-apogee").value.trim();
+  if (!apogee) return alert("Numéro Apogée requis.");
+  const resp = await fetch(`${API}/establishment/${d.id}/rajout`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      apogee,
+      last_name: document.getElementById("rajout-nom").value.trim(),
+      first_name: document.getElementById("rajout-prenom").value.trim(),
+      note: document.getElementById("rajout-note").value.trim() || null,
+    }),
+  });
+  if (!resp.ok) return alert("Erreur lors de l'ajout.");
+  state.establishment = await resp.json();
+  ["rajout-apogee", "rajout-nom", "rajout-prenom", "rajout-note"].forEach((id) => (document.getElementById(id).value = ""));
+  renderEstablishment();
+}
+
+async function deleteRajoutRow(rowId) {
+  await fetch(`${API}/establishment/rows/${rowId}`, { method: "DELETE" });
+  state.establishment = await fetch(`${API}/establishment/${state.establishment.id}`).then((r) => r.json());
+  renderEstablishment();
+}
+
+function downloadPv() {
+  if (!state.establishment) return alert("Importez d'abord un PV.");
+  window.open(`${API}/establishment/${state.establishment.id}/export/pv`, "_blank");
+}
+
+function downloadRajout() {
+  if (!state.establishment) return alert("Importez d'abord un PV.");
+  window.open(`${API}/establishment/${state.establishment.id}/export/rajout`, "_blank");
+}

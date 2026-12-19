@@ -172,6 +172,37 @@ class AppStore:
                     updated_at TEXT NOT NULL,
                     deleted_at TEXT
                 );
+
+                CREATE TABLE IF NOT EXISTS establishment_imports (
+                    id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL,
+                    quiz_id TEXT,
+                    file_name TEXT,
+                    pv_blob BLOB,
+                    rajout_blob BLOB,
+                    metadata_json TEXT NOT NULL DEFAULT '{}',
+                    bareme REAL NOT NULL DEFAULT 20.0,
+                    fill_note_finale INTEGER NOT NULL DEFAULT 1,
+                    module_name TEXT,
+                    professeur TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    deleted_at TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS establishment_rows (
+                    id TEXT PRIMARY KEY,
+                    import_id TEXT NOT NULL,
+                    row_index INTEGER NOT NULL DEFAULT 0,
+                    apogee TEXT,
+                    last_name TEXT NOT NULL DEFAULT '',
+                    first_name TEXT NOT NULL DEFAULT '',
+                    birth_date TEXT,
+                    matched_student_id TEXT,
+                    note TEXT,
+                    source TEXT NOT NULL DEFAULT 'pv',
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             self._conn.commit()
@@ -850,6 +881,195 @@ class AppStore:
             cur = self._conn.execute("UPDATE scans SET deleted_at = ?, updated_at = ? WHERE id = ?", (now, now, scan_id))
             self._conn.commit()
             return cur.rowcount > 0
+
+    # --- Establishment (Apogée) PV imports ---
+    def create_establishment_import(
+        self,
+        kind: str,
+        quiz_id: Optional[str],
+        file_name: str,
+        pv_blob: bytes,
+        metadata: dict[str, Any],
+        bareme: float = 20.0,
+        fill_note_finale: bool = True,
+        module_name: str = "",
+        professeur: str = "",
+        rajout_blob: Optional[bytes] = None,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        import_id = str(uuid.uuid4())
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO establishment_imports
+                   (id, kind, quiz_id, file_name, pv_blob, rajout_blob, metadata_json,
+                    bareme, fill_note_finale, module_name, professeur, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    import_id,
+                    kind,
+                    quiz_id,
+                    file_name,
+                    pv_blob,
+                    rajout_blob,
+                    json.dumps(metadata, ensure_ascii=False),
+                    bareme,
+                    1 if fill_note_finale else 0,
+                    module_name,
+                    professeur,
+                    now,
+                    now,
+                ),
+            )
+            self._conn.commit()
+        return self.get_establishment_import(import_id)
+
+    def _est_import_row(self, r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": r["id"],
+            "kind": r["kind"],
+            "quiz_id": r["quiz_id"],
+            "file_name": r["file_name"],
+            "metadata": json.loads(r["metadata_json"] or "{}"),
+            "bareme": r["bareme"],
+            "fill_note_finale": bool(r["fill_note_finale"]),
+            "module_name": r["module_name"],
+            "professeur": r["professeur"],
+            "created_at": r["created_at"],
+            "has_rajout_template": r["rajout_blob"] is not None,
+        }
+
+    def get_establishment_import(self, import_id: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT * FROM establishment_imports WHERE id = ? AND deleted_at IS NULL", (import_id,)
+            ).fetchone()
+            if r is None:
+                return None
+            return self._est_import_row(r)
+
+    def list_establishment_imports(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM establishment_imports WHERE deleted_at IS NULL ORDER BY created_at DESC"
+            ).fetchall()
+            return [self._est_import_row(r) for r in rows]
+
+    def get_establishment_blobs(self, import_id: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT * FROM establishment_imports WHERE id = ? AND deleted_at IS NULL", (import_id,)
+            ).fetchone()
+            if r is None:
+                return None
+            return {
+                "pv_blob": r["pv_blob"],
+                "rajout_blob": r["rajout_blob"],
+                "file_name": r["file_name"],
+                "metadata": json.loads(r["metadata_json"] or "{}"),
+                "module_name": r["module_name"],
+                "professeur": r["professeur"],
+            }
+
+    def replace_establishment_rows(self, import_id: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        now = utc_now_iso()
+        with self._lock:
+            self._conn.execute("DELETE FROM establishment_rows WHERE import_id = ?", (import_id,))
+            for row in rows:
+                self._conn.execute(
+                    """INSERT INTO establishment_rows
+                       (id, import_id, row_index, apogee, last_name, first_name, birth_date,
+                        matched_student_id, note, source, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        row.get("id") or str(uuid.uuid4()),
+                        import_id,
+                        int(row.get("row_index") or 0),
+                        row.get("apogee"),
+                        row.get("last_name", ""),
+                        row.get("first_name", ""),
+                        row.get("birth_date"),
+                        row.get("matched_student_id"),
+                        row.get("note"),
+                        row.get("source", "pv"),
+                        now,
+                    ),
+                )
+            self._conn.commit()
+        return self.list_establishment_rows(import_id)
+
+    def list_establishment_rows(self, import_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM establishment_rows WHERE import_id = ? ORDER BY source, row_index", (import_id,)
+            ).fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "import_id": r["import_id"],
+                    "row_index": r["row_index"],
+                    "apogee": r["apogee"],
+                    "last_name": r["last_name"],
+                    "first_name": r["first_name"],
+                    "birth_date": r["birth_date"],
+                    "matched_student_id": r["matched_student_id"],
+                    "note": r["note"],
+                    "source": r["source"],
+                }
+                for r in rows
+            ]
+
+    def update_establishment_notes(self, notes: list[dict[str, str]]) -> int:
+        now = utc_now_iso()
+        with self._lock:
+            count = 0
+            for item in notes:
+                cur = self._conn.execute(
+                    "UPDATE establishment_rows SET note = ?, updated_at = ? WHERE id = ?",
+                    (item.get("note"), now, item.get("row_id")),
+                )
+                count += cur.rowcount
+            self._conn.commit()
+            return count
+
+    def add_establishment_row(
+        self, import_id: str, apogee: str, last_name: str, first_name: str, note: Optional[str]
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        row_id = str(uuid.uuid4())
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO establishment_rows
+                   (id, import_id, row_index, apogee, last_name, first_name, birth_date,
+                    matched_student_id, note, source, updated_at)
+                   VALUES (?, ?, -1, ?, ?, ?, NULL, NULL, ?, 'rajout', ?)""",
+                (row_id, import_id, apogee, last_name, first_name, note, now),
+            )
+            self._conn.commit()
+        rows = [r for r in self.list_establishment_rows(import_id) if r["id"] == row_id]
+        return rows[0] if rows else {}
+
+    def delete_establishment_row(self, row_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM establishment_rows WHERE id = ?", (row_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def update_establishment_meta(
+        self, import_id: str, module_name: Optional[str] = None, professeur: Optional[str] = None
+    ) -> None:
+        now = utc_now_iso()
+        with self._lock:
+            if module_name is not None:
+                self._conn.execute(
+                    "UPDATE establishment_imports SET module_name = ?, updated_at = ? WHERE id = ?",
+                    (module_name, now, import_id),
+                )
+            if professeur is not None:
+                self._conn.execute(
+                    "UPDATE establishment_imports SET professeur = ?, updated_at = ? WHERE id = ?",
+                    (professeur, now, import_id),
+                )
+            self._conn.commit()
 
     # --- Delta Sync ---
     def delta_pull(self, since: Optional[str], tables: list[str]) -> dict[str, Any]:
